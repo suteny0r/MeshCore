@@ -6,6 +6,31 @@
 #endif
 #include <Mesh.h>
 
+#if defined(ETHERNET_ENABLED) && defined(ETHERNET_USE_RAK13800)
+#include <RAK13800_W5100S.h>
+#include <helpers/ethernet/SerialEthernetInterface.h>   // ETHERNET_TCP_PORT
+#include <helpers/nrf52/EthernetMac.h>
+#define HAS_ETH_INFO
+
+// The DHCP hostname the RAK13800-W5100S library sends (option 12): "WIZnet"
+// plus the last three MAC bytes in upper-case hex. Most routers publish it in
+// local DNS, so it is a usable name for reaching the node over Ethernet.
+static void getEthHostname(char* dest) {
+  uint8_t mac[6];
+  generateEthernetMac(mac);
+  sprintf(dest, "WIZnet%02X%02X%02X", mac[3], mac[4], mac[5]);
+}
+
+static void getEthIP(char* dest) {
+  IPAddress ip = Ethernet.localIP();
+  if (ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] == 0) {
+    strcpy(dest, "none");
+  } else {
+    sprintf(dest, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  }
+}
+#endif
+
 #define CMD_APP_START                 1
 #define CMD_SEND_TXT_MSG              2
 #define CMD_SEND_CHANNEL_TXT_MSG      3
@@ -1854,6 +1879,17 @@ void MyMesh::handleCmdFrame(size_t len) {
       strcpy(dp, sensors.getSettingValue(i));
       dp = strchr(dp, 0);
     }
+#ifdef HAS_ETH_INFO
+    {   // read-only: lets a connected app show how to reach the node over Ethernet
+      char host[16], ip[16];
+      getEthHostname(host);
+      getEthIP(ip);
+      if (dp - (char *)&out_frame[1] < 140 - 40) {
+        if (dp != (char *)&out_frame[1]) *dp++ = ',';
+        dp += sprintf(dp, "eth_host:%s,eth_ip:%s", host, ip);
+      }
+    }
+#endif
     _serial->writeFrame(out_frame, dp - (char *)out_frame);
   } else if (cmd_frame[0] == CMD_SET_CUSTOM_VAR && len >= 4) {
     cmd_frame[len] = 0;
@@ -2214,6 +2250,29 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     } else {
       strcpy(reply, "> (not connected)");
     }
+    return true;
+  }
+#endif
+
+#ifdef HAS_ETH_INFO
+  if (strcmp(command, "get eth.hostname") == 0) {
+    char host[16];
+    getEthHostname(host);
+    sprintf(reply, "> %s", host);
+    return true;
+  }
+  if (strcmp(command, "get eth.ip") == 0) {
+    char ip[16];
+    getEthIP(ip);
+    sprintf(reply, "> %s", ip);
+    return true;
+  }
+  if (strcmp(command, "get eth.status") == 0) {
+    char host[16], ip[16];
+    getEthHostname(host);
+    getEthIP(ip);
+    sprintf(reply, "> link %s, ip %s, host %s, tcp port %d",
+            Ethernet.linkStatus() == LinkON ? "up" : "down", ip, host, ETHERNET_TCP_PORT);
     return true;
   }
 #endif
